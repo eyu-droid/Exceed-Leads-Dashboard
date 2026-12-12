@@ -4,6 +4,7 @@ import {
   Building2,
   Download,
   Eye,
+  FileSpreadsheet,
   LayoutDashboard,
   LogOut,
   Plus,
@@ -138,6 +139,7 @@ export default function App() {
   const [dateEnd, setDateEnd] = useState('');
   const [reportTitle, setReportTitle] = useState('Exceed Internal Lead Report');
   const [reportNarrative, setReportNarrative] = useState('');
+  const [exportingExcel, setExportingExcel] = useState(false);
   const [notes, setNotes] = useState<Note[]>([]);
   const [noteForm, setNoteForm] = useState({ title: '', content: '' });
   const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
@@ -405,6 +407,17 @@ export default function App() {
     await fetchNotes();
   };
 
+  const downloadBlob = (blob: Blob, filename: string) => {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  };
+
   const handleDownloadReport = async () => {
     if (!token) return;
     const response = await fetch('/api/reports/generate-docx', {
@@ -423,14 +436,47 @@ export default function App() {
     }
 
     const blob = await response.blob();
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${(reportTitle || 'exceed-report').replace(/\s+/g, '-').toLowerCase()}.docx`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(url);
+    downloadBlob(blob, `${(reportTitle || 'exceed-report').replace(/\s+/g, '-').toLowerCase()}.docx`);
+  };
+
+  const handleExportExcel = async (filenamePrefix = 'exceed-leads') => {
+    if (!token || exportingExcel) return;
+    if (filteredLeads.length === 0) {
+      alert('No leads match the current view to export.');
+      return;
+    }
+
+    setExportingExcel(true);
+    try {
+      const dateStamp = new Date().toISOString().slice(0, 10);
+      const baseTitle = `${filenamePrefix}-${dateStamp}`;
+      const response = await fetch('/api/leads/export-excel', {
+        method: 'POST',
+        headers: authHeaders(token),
+        body: JSON.stringify({
+          title: baseTitle,
+          leads: filteredLeads,
+        }),
+      });
+
+      if (!response.ok) {
+        alert('Excel export failed.');
+        return;
+      }
+
+      const blob = await response.blob();
+      const safeName = baseTitle
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9-_]+/g, '-')
+        .replace(/^-+|-+$/g, '') || 'exceed-leads';
+      downloadBlob(blob, `${safeName}.xlsx`);
+    } catch (err) {
+      console.error('Excel export error:', err);
+      alert('Excel export failed.');
+    } finally {
+      setExportingExcel(false);
+    }
   };
 
   if (!token || !user) {
@@ -614,6 +660,16 @@ export default function App() {
                     Clear filters
                   </button>
                 )}
+                <button
+                  type="button"
+                  className="excel-button"
+                  onClick={() => handleExportExcel('exceed-leads')}
+                  disabled={exportingExcel}
+                  title="Export visible leads to Excel (.xlsx)"
+                >
+                  <FileSpreadsheet size={16} />
+                  {exportingExcel ? 'Exporting...' : 'Export Excel'}
+                </button>
                 <button type="button" className="primary-button" onClick={() => { resetForm(); setFormError(''); setShowForm(true); }}>
                   <Plus size={16} />
                   Add New
@@ -1017,6 +1073,15 @@ export default function App() {
                 <button type="button" className="primary-button" onClick={handleDownloadReport}>
                   <Download size={16} />
                   Download .docx
+                </button>
+                <button
+                  type="button"
+                  className="excel-button"
+                  onClick={() => handleExportExcel(reportTitle || 'exceed-leads')}
+                  disabled={exportingExcel}
+                >
+                  <FileSpreadsheet size={16} />
+                  {exportingExcel ? 'Exporting...' : 'Export Excel (.xlsx)'}
                 </button>
               </div>
             </div>

@@ -175,6 +175,64 @@ async function createDocFile({ title, reportText, leads }) {
   return Packer.toBuffer(doc);
 }
 
+async function createExcelFile({ leads }) {
+  const workbook = new ExcelJS.Workbook();
+  workbook.creator = 'Exceed Leads Dashboard';
+  workbook.created = new Date();
+
+  const worksheet = workbook.addWorksheet('Leads', {
+    views: [{ state: 'frozen', ySplit: 1 }],
+  });
+
+  worksheet.columns = [
+    { header: 'Contact Name', key: 'contactName', width: 28 },
+    { header: 'Contact Person', key: 'contactPerson', width: 24 },
+    { header: 'Email', key: 'email', width: 32 },
+    { header: 'Phone', key: 'phone', width: 22 },
+    { header: 'Locations', key: 'locations', width: 26 },
+    { header: 'Status', key: 'status', width: 18 },
+    { header: 'Status Notes', key: 'statusNotes', width: 46 },
+  ];
+
+  const headerRow = worksheet.getRow(1);
+  headerRow.height = 26;
+  headerRow.eachCell((cell) => {
+    cell.font = { bold: true, color: { argb: 'FFFFFFFF' }, size: 11 };
+    cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1E293B' } };
+    cell.alignment = { vertical: 'middle', horizontal: 'left' };
+    cell.border = {
+      bottom: { style: 'medium', color: { argb: 'FF6366F1' } },
+    };
+  });
+
+  leads.forEach((lead, index) => {
+    const row = worksheet.addRow({
+      contactName: lead.company || lead.name || '',
+      contactPerson: lead.contactPerson || '',
+      email: (lead.email || []).join(', '),
+      phone: (lead.phone || []).join(', '),
+      locations: (lead.location || []).join(', '),
+      status: lead.status || '',
+      statusNotes: lead.notes || '',
+    });
+
+    row.eachCell({ includeEmpty: true }, (cell) => {
+      cell.alignment = { vertical: 'top', horizontal: 'left', wrapText: true };
+      cell.border = {
+        bottom: { style: 'thin', color: { argb: 'FFE2E8F0' } },
+      };
+      if (index % 2 === 1) {
+        cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF8FAFC' } };
+      }
+    });
+  });
+
+  worksheet.autoFilter = 'A1:G1';
+
+  const buffer = await workbook.xlsx.writeBuffer();
+  return Buffer.from(buffer);
+}
+
 app.get('/api/health', (req, res) => {
   res.json({ ok: true, message: 'Exceed API is running.' });
 });
@@ -308,6 +366,24 @@ app.post('/api/reports/generate-docx', authRequired, async (req, res) => {
 
   res.setHeader('Content-Disposition', `attachment; filename="${(title || 'exceed-report').replace(/\s+/g, '-').toLowerCase()}.docx"`);
   res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
+  return res.send(buffer);
+});
+
+app.post('/api/leads/export-excel', authRequired, async (req, res) => {
+  const { title = 'exceed-leads', leads } = req.body || {};
+  const rows = Array.isArray(leads)
+    ? leads
+    : await prisma.lead.findMany({ orderBy: { updatedAt: 'desc' } });
+  const normalizedLeads = rows.map(normalizeLead);
+  const buffer = await createExcelFile({ leads: normalizedLeads });
+  const safeName = String(title || 'exceed-leads')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9-_]+/g, '-')
+    .replace(/^-+|-+$/g, '') || 'exceed-leads';
+
+  res.setHeader('Content-Disposition', `attachment; filename="${safeName}.xlsx"`);
+  res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
   return res.send(buffer);
 });
 
