@@ -387,6 +387,72 @@ app.post('/api/leads/export-excel', authRequired, async (req, res) => {
   return res.send(buffer);
 });
 
+app.post('/api/leads/import-excel', authRequired, async (req, res) => {
+  const encoded = String(req.body?.file || '');
+  if (!encoded) return res.status(400).json({ message: 'Choose an Excel file to import.' });
+
+  try {
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.load(Buffer.from(encoded, 'base64'));
+    const worksheet = workbook.worksheets.find((sheet) => sheet.rowCount > 0);
+    if (!worksheet) return res.status(400).json({ message: 'The workbook has no data.' });
+
+    const headerMap = new Map();
+    worksheet.getRow(1).eachCell((cell, column) => {
+      headerMap.set(String(cell.value || '').trim().toLowerCase(), column);
+    });
+    const requiredHeaders = ['contact name', 'contact person', 'email', 'phone', 'locations', 'status', 'status notes'];
+    const missing = requiredHeaders.filter((header) => !headerMap.has(header));
+    if (missing.length) return res.status(400).json({ message: `Missing columns: ${missing.join(', ')}.` });
+
+    const value = (row, header) => {
+      const cellValue = row.getCell(headerMap.get(header)).value;
+      if (cellValue && typeof cellValue === 'object' && 'text' in cellValue) return String(cellValue.text || '').trim();
+      return String(cellValue ?? '').trim();
+    };
+    const list = (text) => text.split(',').map((item) => item.trim()).filter(Boolean);
+    const existing = await prisma.lead.findMany({ select: { company: true, email: true } });
+    const companies = new Set(existing.map((lead) => lead.company.trim().toLowerCase()).filter(Boolean));
+    const emails = new Set(existing.flatMap((lead) => lead.email).map((email) => email.trim().toLowerCase()));
+    const seenCompanies = new Set();
+    const seenEmails = new Set();
+    const records = [];
+    let skipped = 0;
+
+    worksheet.eachRow((row, rowNumber) => {
+      if (rowNumber === 1) return;
+      const company = value(row, 'contact name');
+      if (!company) { skipped += 1; return; }
+      const rowEmails = list(value(row, 'email')).map((email) => email.toLowerCase());
+      const companyKey = company.toLowerCase();
+      if (companies.has(companyKey) || seenCompanies.has(companyKey) || rowEmails.some((email) => emails.has(email) || seenEmails.has(email))) {
+        skipped += 1;
+        return;
+      }
+      const status = value(row, 'status') || 'New';
+      const rowData = {
+        name: company,
+        company,
+        contactPerson: value(row, 'contact person') || company,
+        email: list(value(row, 'email')),
+        phone: list(value(row, 'phone')),
+        location: list(value(row, 'locations')),
+        status,
+        notes: value(row, 'status notes'),
+      };
+      records.push(rowData);
+      seenCompanies.add(companyKey);
+      rowEmails.forEach((email) => seenEmails.add(email));
+    });
+
+    if (records.length) await prisma.lead.createMany({ data: records });
+    return res.json({ imported: records.length, skipped });
+  } catch (error) {
+    console.error('Excel import error:', error);
+    return res.status(400).json({ message: 'Could not read this Excel file. Please use an .xlsx export from the dashboard.' });
+  }
+});
+
 // ── Notes CRUD ──
 
 app.get('/api/notes', authRequired, async (req, res) => {

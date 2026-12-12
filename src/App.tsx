@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from 'react';
 import {
   BriefcaseBusiness,
   Building2,
   Download,
   Eye,
   FileSpreadsheet,
+  FileUp,
   LayoutDashboard,
   LogOut,
   Plus,
@@ -140,6 +141,9 @@ export default function App() {
   const [reportTitle, setReportTitle] = useState('Exceed Internal Lead Report');
   const [reportNarrative, setReportNarrative] = useState('');
   const [exportingExcel, setExportingExcel] = useState(false);
+  const [importingExcel, setImportingExcel] = useState(false);
+  const [importMessage, setImportMessage] = useState('');
+  const importInput = useRef<HTMLInputElement>(null);
   const [notes, setNotes] = useState<Note[]>([]);
   const [noteForm, setNoteForm] = useState({ title: '', content: '' });
   const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
@@ -479,6 +483,35 @@ export default function App() {
     }
   };
 
+  const handleImportExcel = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file || !token) return;
+    setImportMessage('');
+    setImportingExcel(true);
+    try {
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => typeof reader.result === 'string' ? resolve(reader.result.split(',')[1] || '') : reject(new Error('Could not read file.'));
+        reader.onerror = () => reject(new Error('Could not read file.'));
+        reader.readAsDataURL(file);
+      });
+      const response = await fetch('/api/leads/import-excel', {
+        method: 'POST',
+        headers: authHeaders(token),
+        body: JSON.stringify({ file: dataUrl }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.message || 'Excel import failed.');
+      setImportMessage(`Imported ${result.imported} lead${result.imported === 1 ? '' : 's'}${result.skipped ? `; skipped ${result.skipped} duplicate or empty row${result.skipped === 1 ? '' : 's'}` : ''}.`);
+      await fetchDashboard();
+    } catch (error) {
+      setImportMessage(error instanceof Error ? error.message : 'Excel import failed.');
+    } finally {
+      setImportingExcel(false);
+    }
+  };
+
   if (!token || !user) {
     return (
       <div className="login-page">
@@ -660,6 +693,17 @@ export default function App() {
                     Clear filters
                   </button>
                 )}
+                <input ref={importInput} type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden onChange={handleImportExcel} />
+                <button
+                  type="button"
+                  className="excel-button"
+                  onClick={() => importInput.current?.click()}
+                  disabled={importingExcel}
+                  title="Import leads from an Excel export"
+                >
+                  <FileUp size={16} />
+                  {importingExcel ? 'Importing...' : 'Import Excel'}
+                </button>
                 <button
                   type="button"
                   className="excel-button"
@@ -676,6 +720,8 @@ export default function App() {
                 </button>
               </div>
             </div>
+
+            {importMessage && <div className={importMessage.startsWith('Imported ') ? 'success-box' : 'error-box'} role="status">{importMessage}</div>}
 
             <div className="table-card">
               <div className="card-title">
